@@ -13,7 +13,7 @@ interface FilterSidebarProps {
 
 const METRAJE: { value: Filters['metraje']; label: string; description: string }[] = [
   { value: 'small', label: '≤ 80', description: 'Hasta 80 m²' },
-  { value: 'mid', label: '80–150', description: 'Entre 80 y 150 m²' },
+  { value: 'mid', label: '80 y 150', description: 'Entre 80 y 150 m²' },
   { value: 'large', label: '+150', description: 'Más de 150 m²' },
 ]
 

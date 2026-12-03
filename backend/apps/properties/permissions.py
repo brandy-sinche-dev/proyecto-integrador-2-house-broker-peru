@@ -114,3 +114,37 @@ class IsPropertyAgentOrAdmin(BasePermission):
         if role == ROLE_CLIENT:
             return False
         return obj.agent_id is not None and obj.agent_id == request.user.pk
+
+
+class IsAdminUser(IsAuthenticatedUser):
+    """Permiso exclusivo de administrador (`401` sin sesión, `403` si no es ADMIN)."""
+
+    message = "Esta operación está restringida al rol ADMINISTRADOR."
+
+    def has_permission(self, request, view):
+        super().has_permission(request, view)
+        if _role_of(request.user) == ROLE_ADMIN:
+            return True
+        raise ProblemError(
+            code="forbidden",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=getattr(view, "forbidden_detail", self.message),
+            extras={"required_roles": [ROLE_ADMIN]},
+        )
+
+
+class IsAgentOrAdminRole(IsAuthenticatedUser):
+    """Permiso para acciones generales de AGENTE o ADMINISTRADOR."""
+
+    message = "Esta operación requiere rol AGENTE o ADMINISTRADOR."
+
+    def has_permission(self, request, view):
+        super().has_permission(request, view)
+        if _role_of(request.user) in (ROLE_AGENT, ROLE_ADMIN):
+            return True
+        raise ProblemError(
+            code="forbidden",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=getattr(view, "forbidden_detail", self.message),
+            extras={"required_roles": REQUIRED_ROLES},
+        )

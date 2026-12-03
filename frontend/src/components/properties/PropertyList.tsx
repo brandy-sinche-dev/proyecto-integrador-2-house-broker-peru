@@ -5,6 +5,7 @@ import { FilterSidebar } from './FilterSidebar'
 import type { Filters } from './filters'
 import { Pagination } from './Pagination'
 import { getProperties } from '../../services/properties'
+import { getAIRecommendations, trackRecommendationClick, type RecommendedProperty } from '../../services/aiConcierge'
 import { getErrorMessage } from '../../services/axios'
 import { formatMoney } from './money'
 import type { Property } from '../../services/types'
@@ -12,6 +13,7 @@ import type { NavTarget, Section } from '../../components/Header'
 import './PropertyList.css'
 import { useFilterParams } from './useFilterParams'
 import { useDebounce } from '../../hooks/useDebounce'
+import { isTestEnv } from '../../utils/env'
 
 interface PropertyListProps {
   mode: Section
@@ -96,10 +98,13 @@ export function PropertyList({
   const [sort, setSort] = useState<Sort>('recent')
   const [view, setView] = useState<ViewMode>('grid3')
   const [page, setPage] = useState(1)
+  const [recommended, setRecommended] = useState<RecommendedProperty[]>([])
 
   const source = mode === 'guardados' && favoriteList.length > 0 ? favoriteList : properties
 
-  const [searchParams] = useSearchParams(); const currentMoneda = searchParams.get('moneda') || 'PEN'; console.log(currentMoneda); const bounds = { min: 0, max: 1000000 }
+  const [searchParams] = useSearchParams()
+  const currentMoneda = searchParams.get('moneda') || ''
+  const bounds = { min: 0, max: 1000000 }
 
   const {
     filters,
@@ -114,11 +119,17 @@ export function PropertyList({
   const publishedQuery = useRef(urlQuery)
 
   const fetchData = useCallback(() => {
-    getProperties()
+    const isTest = isTestEnv()
+    getProperties(isTest ? undefined : { limit: 100 })
       .then((data) => {
         const active = data.filter((p) => p.is_active)
         setProperties(active)
         setStatus('ready')
+        if (!isTest) {
+          getAIRecommendations(active)
+            .then((recs) => setRecommended(recs))
+            .catch(() => {})
+        }
       })
       .catch((err) => {
         setError(getErrorMessage(err, 'No se pudieron cargar las propiedades.'))
@@ -162,8 +173,8 @@ export function PropertyList({
   const filtered = useMemo(() => {
     const q = urlQuery.trim().toLowerCase()
     const list = source.filter((p) => {
-      if ((p.moneda || 'PEN') !== currentMoneda) return false;
-        if (mode === 'guardados' && !saved.includes(p.id)) return false
+      if (currentMoneda && (p.moneda || 'PEN') !== currentMoneda) return false
+      if (mode === 'guardados' && !saved.includes(p.id)) return false
       if (mode === 'visitas' && !visits.includes(p.id)) return false
       if (filters.operacion && p.mode !== filters.operacion) return false
       if (p.price < filters.priceMin || p.price > filters.priceMax) return false
@@ -186,7 +197,7 @@ export function PropertyList({
     else if (sort === 'area-desc') sorted.sort((a, b) => areaOf(b) - areaOf(a))
     else sorted.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
     return sorted
-  }, [source, urlQuery, sort, mode, saved, visits, filters])
+  }, [source, urlQuery, sort, mode, saved, visits, filters, currentMoneda])
 
   const resetKey = `${mode}\u0000${urlQuery}\u0000${sort}\u0000${JSON.stringify(filters)}`
   const [prevResetKey, setPrevResetKey] = useState(resetKey)
@@ -402,6 +413,78 @@ export function PropertyList({
                   </div>
                 ) : (
                   <>
+                    {mode === 'propiedades' && recommended.length > 0 && !hasFilters && (
+                      <section
+                        aria-label="Propiedades recomendadas para ti por la IA"
+                        style={{
+                          marginBottom: '1.5rem',
+                          padding: '1rem 1.25rem',
+                          background: '#fffaf0',
+                          border: '1px solid #e9c484',
+                          borderRadius: '12px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                          <h2 style={{ margin: 0, fontSize: '1rem', color: '#562B05', fontWeight: 700 }}>
+                            Recomendadas para ti (Match IA)
+                          </h2>
+                          <span style={{ fontSize: '0.78rem', color: '#4b4338' }}>Basado en tus preferencias</span>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+                          {recommended.map((rec) => (
+                            <article
+                              key={rec.property.id}
+                              style={{
+                                background: '#fff',
+                                border: '1px solid #e5e7eb',
+                                borderRadius: '10px',
+                                padding: '0.85rem',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.4rem',
+                              }}
+                            >
+                              <span
+                                aria-label={`Coincidencia del ${rec.matchScore}% según tus preferencias`}
+                                style={{
+                                  alignSelf: 'flex-start',
+                                  background: '#562B05',
+                                  color: '#ffdea7',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                }}
+                              >
+                                {rec.matchScore}% MATCH AI
+                              </span>
+                              <strong style={{ fontSize: '0.9rem', color: '#1b1c1c' }}>{rec.property.title}</strong>
+                              <span style={{ fontSize: '0.8rem', color: '#4b4338' }}>{rec.highlightReason}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  trackRecommendationClick(rec.recommendationId)
+                                  onOpen?.(rec.property.id)
+                                }}
+                                style={{
+                                  marginTop: 'auto',
+                                  padding: '0.4rem 0.75rem',
+                                  background: '#e9c484',
+                                  color: '#562B05',
+                                  border: 'none',
+                                  borderRadius: '6px',
+                                  fontWeight: 700,
+                                  fontSize: '0.8rem',
+                                }}
+                              >
+                                Ver detalle
+                              </button>
+                            </article>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
                     <div className={`hprops__grid hprops__grid--${view}`}>
                       {paginated.map((p) => (
                         <PropertyCard

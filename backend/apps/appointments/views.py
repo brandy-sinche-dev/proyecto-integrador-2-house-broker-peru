@@ -116,6 +116,17 @@ class AppointmentViewSet(ProblemResponseMixin, viewsets.GenericViewSet):
         # Los correos van después de que la cita ya está confirmada en base:
         # su fallo es logueado y no puede revocar la reserva (RF-SEC-05).
         emails.send_appointment_emails(appointment)
+        from apps.notifications.models import NotificationType
+        from apps.notifications.services import notify_user
+
+        notify_user(
+            user=appointment.agent,
+            notification_type=NotificationType.APPOINTMENT_CREATED,
+            subject=f"Nueva visita solicitada — {appointment.property.title}",
+            body=f"El cliente solicitó una visita para {appointment.property.title}.",
+            appointment_id=str(appointment.id),
+            property_id=str(appointment.property_id),
+        )
 
         location = request.build_absolute_uri(
             f"{reverse('appointment-list')}/{appointment.id}"
@@ -172,6 +183,23 @@ class AppointmentViewSet(ProblemResponseMixin, viewsets.GenericViewSet):
                 previous_status=result.previous_status,
                 previous_scheduled_at=result.previous_scheduled_at,
                 reason=result.reason,
+            )
+            from apps.notifications.models import NotificationType
+            from apps.notifications.services import notify_user
+
+            type_map = {
+                "CONFIRMED": NotificationType.APPOINTMENT_CONFIRMED,
+                "RESCHEDULED": NotificationType.APPOINTMENT_RESCHEDULED,
+                "CANCELLED": NotificationType.APPOINTMENT_CANCELLED,
+            }
+            notif_type = type_map.get(appointment.status, NotificationType.APPOINTMENT_CONFIRMED)
+            notify_user(
+                user=appointment.client,
+                notification_type=notif_type,
+                subject=f"Actualización de visita — {appointment.property.title}",
+                body=f"Tu visita pasó al estado {appointment.status}.",
+                appointment_id=str(appointment.id),
+                property_id=str(appointment.property_id),
             )
 
         return Response(

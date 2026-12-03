@@ -44,9 +44,32 @@ const passwordResetConfirm = (token: string, password: string) =>
     .post<{ detail: string }>('/v1/auth/password-reset-confirm/', { token, password })
     .then((r) => r.data)
 
+const getMe = () => api.get<AuthUser>('/v1/auth/me').then((r) => r.data)
+
+const updateMe = (payload: { full_name?: string; phone?: string | null }) =>
+  api.patch<AuthUser>('/v1/auth/me', payload).then((r) => r.data)
+
+const getWsTicket = () =>
+  api.post<{ ticket: string; expires_in: number }>('/v1/auth/ws-ticket').then((r) => r.data.ticket)
+
 const logout = () => {
   setAccessToken(null)
   api.defaults.headers.common['Authorization'] = undefined
+  if (import.meta.env.VITE_ENABLE_MOCKS !== 'true') {
+    api.post('/v1/auth/logout').catch(() => {
+      // Ignore network/logout error during local sign-out
+    })
+  }
 }
 
-export { login, register, refresh, passwordReset, passwordResetConfirm, logout }
+export {
+  login,
+  register,
+  refresh,
+  passwordReset,
+  passwordResetConfirm,
+  getMe,
+  updateMe,
+  getWsTicket,
+  logout,
+}

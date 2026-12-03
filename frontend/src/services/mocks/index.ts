@@ -266,5 +266,70 @@ export const setupMocks = (): MockAdapter => {
     return [401, { detail: 'Token inválido' }]
   })
 
+  mock.onPost('/v1/auth/logout').reply(200, { detail: 'Sesión cerrada.' })
+  mock.onGet('/v1/auth/me').reply(200, MOCK_SESSION)
+  mock.onPatch('/v1/auth/me').reply((config) => {
+    const body = JSON.parse(config.data || '{}')
+    return [200, { ...MOCK_SESSION, ...body }]
+  })
+  mock.onPost('/v1/auth/ws-ticket').reply(200, { ticket: 'mock-ws-ticket', expires_in: 60 })
+  mock.onGet('/v1/notifications').reply(200, { results: [], unread_count: 0 })
+  mock.onPost('/v1/notifications/read-all').reply(200, { marked_read: 0 })
+  mock.onPost('/v1/presence/heartbeat').reply(200, { user_id: MOCK_SESSION.id, presence: 'CONECTADO' })
+  mock.onGet('/v1/ai/preferences').reply(200, { preferences: { distrito: 'Miraflores', moneda: 'PEN' } })
+  mock.onPatch('/v1/ai/preferences').reply((config) => [200, { preferences: JSON.parse(config.data || '{}') }])
+  mock.onGet('/v1/ai/recommendations').reply(200, { results: [] })
+  mock.onGet('/v1/conversations').reply(200, { results: [] })
+  mock.onGet('/v1/clients').reply(200, { results: [] })
+  mock.onGet('/v1/admin/dashboard').reply(200, {
+    kpis: {
+      active_agents: 2,
+      total_agents: 2,
+      total_clients: 1,
+      appointments_month: memoryAppointments.length,
+      appointments_pending: memoryAppointments.filter((a) => a.status === 'PENDING').length,
+      appointments_confirmed: memoryAppointments.filter((a) => a.status === 'CONFIRMED').length,
+      appointments_completed: memoryAppointments.filter((a) => a.status === 'COMPLETED').length,
+      conversion_rate: 33.3,
+      total_properties: 25,
+      available_properties: 21,
+      closed_properties: 0,
+      active_conversations: 0,
+      waiting_handoffs: 0,
+      flagged_messages: 0,
+    },
+    upcoming_appointments: [],
+    agent_performance: [],
+    top_properties: [],
+  })
+  mock.onGet('/v1/admin/users').reply(200, { results: [MOCK_SESSION], count: 1 })
+  mock.onGet('/v1/admin/reports').reply(200, {
+    properties_by_status: [],
+    properties_by_mode: [],
+    appointments_by_status: [],
+    appointments_by_source: [],
+    generated_at: new Date().toISOString(),
+  })
+  mock.onGet('/v1/admin/audit').reply(200, { results: [] })
+  mock.onGet('/v1/admin/ai-monitoring').reply(200, {
+    metrics: {
+      total_sessions: 0,
+      fallback_sessions: 0,
+      total_recommendations: 0,
+      clicked_recommendations: 0,
+      click_through_rate: 0,
+      appointment_conversions: 0,
+      avg_latency_ms: 0,
+      total_prompt_tokens: 0,
+      total_completion_tokens: 0,
+      hallucination_count: 0,
+      fallback_event_count: 0,
+      total_handoffs: 0,
+      avg_handoff_wait_seconds: 0,
+    },
+    recent_sessions: [],
+  })
+  mock.onGet('/v1/admin/conversations').reply(200, { results: [] })
+
   return mock
 }

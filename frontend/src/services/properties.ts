@@ -10,17 +10,30 @@ interface PaginatedResponse<T> {
   count?: number
 }
 
-/**
- * El backend usa PageNumberPagination (PAGE_SIZE=10), por lo que responde
- * `{ results: [...] }`. Este helper acepta tanto esa forma como un array
- * plano para mantener compatibilidad durante la migración.
- */
 function unwrapList<T>(data: T[] | PaginatedResponse<T>): T[] {
   if (Array.isArray(data)) return data
   return data.results ?? []
 }
 
-export const getProperties = async () => unwrapList(await api.get<Property[] | PaginatedResponse<Property>>(RESOURCE).then((r) => r.data))
+export interface PropertyQueryParams {
+  page?: number
+  limit?: number
+  minPrice?: number
+  maxPrice?: number
+  propertyType?: string | string[]
+  ubigeo?: string | string[]
+  search?: string
+}
+
+export const getProperties = async (params?: PropertyQueryParams) =>
+  unwrapList(
+    await api
+      .get<Property[] | PaginatedResponse<Property>>(
+        RESOURCE,
+        params ? { params } : undefined,
+      )
+      .then((r) => r.data),
+  )
 
 export const getProperty = (id: string) =>
   api.get<Property>(`${RESOURCE}/${id}`).then((r) => r.data)

@@ -210,3 +210,26 @@ class ClientNoteCreateInputSerializer(StrictFieldsSerializer):
                 ],
             )
         return attrs
+
+
+class ClientProfileUpdateSerializer(serializers.Serializer):
+    """Cuerpo de `PATCH /api/v1/clients/{id}/profile` (incluye lead_stage para Kanban CRM)."""
+
+    preferred_district = serializers.CharField(
+        max_length=100, required=False, allow_null=True, allow_blank=True
+    )
+    budget_min = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True, min_value=Decimal("0.01")
+    )
+    budget_max = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True, min_value=Decimal("0.01")
+    )
+    budget_currency = serializers.ChoiceField(choices=Currency.choices, required=False)
+    interest_level = serializers.IntegerField(
+        required=False, allow_null=True, min_value=INTEREST_LEVEL_MIN, max_value=INTEREST_LEVEL_MAX
+    )
+    preferences = serializers.JSONField(required=False)
+    lead_stage = serializers.ChoiceField(
+        choices=["NUEVO", "CONTACTADO", "VISITA_AGENDADA", "GANADO", "PERDIDO"],
+        required=False,
+    )

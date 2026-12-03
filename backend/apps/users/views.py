@@ -1,6 +1,12 @@
+import logging
+import secrets
 from datetime import datetime, timedelta, timezone as dt_timezone
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.mail import send_mail
+from django.db.models import Count, Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -14,16 +20,30 @@ from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
+from apps.audit.models import AuditLog
+from apps.conversations.presence import get_user_presence
+from apps.notifications.models import NotificationType
+from apps.notifications.services import notify_user
+from apps.properties.permissions import (
+    ROLE_ADMIN,
+    IsAdminUser,
+    IsAgentOrAdminRole,
+    IsAuthenticatedUser,
+    _role_of,
+)
 from apps.properties.problems import ProblemError, ProblemResponseMixin
 
-from .models import PasswordResetToken
+from .models import PasswordResetToken, Role, UserProfile
 from .serializers import (
     LoginSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetSerializer,
     RegisterSerializer,
     UserSerializer,
+    validate_password_strength,
 )
+
+logger = logging.getLogger(__name__)
 
 User = get_user_model()
 REFRESH_COOKIE = "hb_refresh_token"
@@ -187,11 +207,27 @@ class PasswordResetView(ProblemResponseMixin, APIView):
         user = User.objects.filter(email__iexact=email).first()
         if user is not None:
             token = RefreshToken.for_user(user).access_token
-            PasswordResetToken.objects.create(
+            reset_record = PasswordResetToken.objects.create(
                 user=user,
                 token=str(token)[-64:],
                 expires_at=timezone.now() + timedelta(hours=1),
             )
+            reset_link = f"{getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')}/recuperar-contrasena?token={reset_record.token}"
+            try:
+                send_mail(
+                    "Recuperación de contraseña — HouseBroker Perú",
+                    (
+                        f"Hola {user.get_full_name() or user.email},\n\n"
+                        "Recibimos una solicitud para restablecer tu contraseña.\n"
+                        f"Token de recuperación: {reset_record.token}\n"
+                        f"Enlace directo: {reset_link}\n\n"
+                        "Este código vence en 1 hora."
+                    ),
+                    settings.DEFAULT_FROM_EMAIL,
+                    [user.email],
+                )
+            except Exception:
+                logger.exception("No se pudo enviar correo de recuperación a %s", user.email)
         return Response(
             {"detail": "Si el correo está registrado, recibirás un enlace de recuperación."},
             status=status.HTTP_202_ACCEPTED,
@@ -204,5 +240,207 @@ class PasswordResetConfirmView(ProblemResponseMixin, APIView):
     def post(self, request):
         serializer = PasswordResetConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        user = serializer.save()
+        notify_user(
+            user=user,
+            notification_type=NotificationType.PASSWORD_CHANGED,
+            subject="Contraseña actualizada",
+            body="Tu contraseña de HouseBroker Perú fue actualizada correctamente.",
+        )
         return Response({"detail": "Contraseña actualizada."}, status=status.HTTP_200_OK)
+
+
+class LogoutView(ProblemResponseMixin, APIView):
+    """`POST /api/v1/auth/logout` — revoca refresh cookie y cierra sesión."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        token_value = request.COOKIES.get(REFRESH_COOKIE)
+        if token_value:
+            try:
+                _blacklist(RefreshToken(token_value, verify=False))
+            except TokenError:
+                pass
+        response = Response({"detail": "Sesión cerrada."}, status=status.HTTP_200_OK)
+        response.delete_cookie(REFRESH_COOKIE, path="/api/v1/auth")
+        return response
+
+
+class MeView(ProblemResponseMixin, APIView):
+    """`GET/PATCH /api/v1/auth/me` — perfil de la cuenta autenticada."""
+
+    permission_classes = [IsAuthenticatedUser]
+
+    def get(self, request):
+        return Response(UserSerializer(request.user).data, status=status.HTTP_200_OK)
+
+    def patch(self, request):
+        user = request.user
+        profile, _ = UserProfile.objects.get_or_create(
+            user=user,
+            defaults={"full_name": user.get_full_name() or user.email, "role": _role_of(user) or Role.CLIENTE},
+        )
+        full_name = request.data.get("full_name")
+        phone = request.data.get("phone")
+        if full_name is not None:
+            clean_name = str(full_name).strip()
+            if len(clean_name) < 2:
+                raise ProblemError(
+                    code="invalid_query_parameter",
+                    detail="El nombre debe tener al menos 2 caracteres.",
+                    errors=[{"parameter": "full_name", "message": "Mínimo 2 caracteres."}],
+                )
+            profile.full_name = clean_name[:150]
+            user.first_name = clean_name[:150]
+            user.save(update_fields=["first_name"])
+        if phone is not None:
+            profile.phone = str(phone).strip()[:20] or None
+        profile.save()
+        user.refresh_from_db()
+        return Response(UserSerializer(user).data, status=status.HTTP_200_OK)
+
+
+class WsTicketView(ProblemResponseMixin, APIView):
+    """`POST /api/v1/auth/ws-ticket` — ticket efímero de 60s para WebSocket."""
+
+    permission_classes = [IsAuthenticatedUser]
+
+    def post(self, request):
+        ticket = secrets.token_urlsafe(24)
+        cache.set(f"ws_ticket:{ticket}", str(request.user.pk), timeout=60)
+        return Response({"ticket": ticket, "expires_in": 60}, status=status.HTTP_200_OK)
+
+
+class AdminUserListCreateView(ProblemResponseMixin, APIView):
+    """`GET/POST /api/v1/admin/users` — gestión global de usuarios/agentes."""
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        qs = User.objects.select_related("profile").annotate(
+            appointments_count=Count("appointments_as_agent", distinct=True)
+        )
+        role_filter = request.query_params.get("role")
+        if role_filter:
+            qs = qs.filter(profile__role=role_filter)
+        active_filter = request.query_params.get("is_active")
+        if active_filter in ("true", "false"):
+            qs = qs.filter(is_active=(active_filter == "true"))
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(Q(email__icontains=search) | Q(profile__full_name__icontains=search))
+
+        results = []
+        for u in qs.order_by("-date_joined")[:100]:
+            data = UserSerializer(u).data
+            data["appointments_count"] = u.appointments_count
+            data["presence"] = get_user_presence(u.pk)
+            results.append(data)
+        return Response({"results": results, "count": len(results)}, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        email = str(request.data.get("email", "")).strip().lower()
+        full_name = str(request.data.get("full_name", "")).strip()
+        password = str(request.data.get("password", ""))
+        phone = str(request.data.get("phone", "") or "").strip() or None
+        role = str(request.data.get("role", Role.AGENTE)).upper()
+        if role not in (Role.CLIENTE, Role.AGENTE, Role.ADMINISTRADOR):
+            raise ProblemError(
+                code="invalid_query_parameter",
+                detail="Rol de usuario inválido.",
+                errors=[{"parameter": "role", "message": "Use CLIENTE, AGENTE o ADMINISTRADOR."}],
+            )
+        if not email or "@" not in email:
+            raise ProblemError(
+                code="invalid_query_parameter",
+                detail="Correo electrónico inválido.",
+                errors=[{"parameter": "email", "message": "Correo requerido."}],
+            )
+        if User.objects.filter(Q(email__iexact=email) | Q(username__iexact=email)).exists():
+            raise ProblemError(
+                code="email_already_registered",
+                status_code=409,
+                detail=f"Ya existe una cuenta con el correo '{email}'.",
+            )
+        validate_password_strength(password)
+        user = User.objects.create_user(
+            username=email,
+            email=email,
+            password=password,
+            first_name=full_name[:150],
+            is_staff=(role == Role.ADMINISTRADOR),
+            is_superuser=(role == Role.ADMINISTRADOR),
+        )
+        UserProfile.objects.create(
+            user=user,
+            full_name=full_name or email,
+            phone=phone,
+            role=role,
+        )
+        AuditLog.objects.create(
+            user=request.user,
+            actor_role=ROLE_ADMIN,
+            action="USER_CREATED",
+            entity_type="User",
+            entity_id=str(user.pk),
+            after_snapshot={"email": email, "role": role},
+        )
+        data = UserSerializer(user).data
+        data["presence"] = get_user_presence(user.pk)
+        return Response(data, status=status.HTTP_201_CREATED)
+
+
+class AdminUserStatusView(ProblemResponseMixin, APIView):
+    """`PATCH /api/v1/admin/users/{id}/status` — activar o suspender cuenta."""
+
+    permission_classes = [IsAdminUser]
+
+    def patch(self, request, id):
+        target = User.objects.select_related("profile").filter(pk=id).first()
+        if target is None:
+            raise ProblemError(
+                code="resource_not_found",
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Usuario no encontrado.",
+            )
+        if "is_active" not in request.data:
+            raise ProblemError(
+                code="invalid_query_parameter",
+                detail="Debes indicar el campo 'is_active'.",
+                errors=[{"parameter": "is_active", "message": "Campo requerido."}],
+            )
+        before = {"is_active": target.is_active}
+        target.is_active = bool(request.data["is_active"])
+        target.save(update_fields=["is_active"])
+        if not target.is_active:
+            OutstandingToken.objects.filter(user=target).delete()
+        AuditLog.objects.create(
+            user=request.user,
+            actor_role=ROLE_ADMIN,
+            action="USER_STATUS_CHANGED",
+            entity_type="User",
+            entity_id=str(target.pk),
+            before_snapshot=before,
+            after_snapshot={"is_active": target.is_active},
+        )
+        data = UserSerializer(target).data
+        data["presence"] = get_user_presence(target.pk)
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class AgentDirectoryView(ProblemResponseMixin, APIView):
+    """`GET /api/v1/agents` — listado de agentes activos."""
+
+    permission_classes = [IsAgentOrAdminRole]
+
+    def get(self, request):
+        agents = User.objects.select_related("profile").filter(
+            profile__role=Role.AGENTE, is_active=True
+        ).order_by("id")
+        results = []
+        for a in agents:
+            data = UserSerializer(a).data
+            data["presence"] = get_user_presence(a.pk)
+            results.append(data)
+        return Response({"results": results}, status=status.HTTP_200_OK)

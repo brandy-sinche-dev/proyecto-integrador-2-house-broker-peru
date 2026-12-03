@@ -3,7 +3,8 @@ import type { NavTarget } from './Header'
 import type { Property } from '../services/types'
 import { getProperties } from '../services/properties'
 import mockProperties from '../services/mocks/data/properties'
-import { askConciergeAI, type ChatMessage } from '../services/aiConcierge'
+import { askConciergeAI, trackRecommendationClick, type ChatMessage } from '../services/aiConcierge'
+import { connectConversationWs } from '../services/conversations'
 import './AssistantWidget.css'
 
 interface AssistantWidgetProps {
@@ -36,6 +37,8 @@ export function AssistantWidget({
   const [properties, setProperties] = useState<Property[]>(mockProperties)
   const [inputText, setInputText] = useState('')
   const [isThinking, setIsThinking] = useState(false)
+  const [conversationId, setConversationId] = useState<string | undefined>(undefined)
+  const [handoffBanner, setHandoffBanner] = useState<string>('')
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
   // Mensaje de bienvenida dinámico según guardados / visitas
@@ -100,6 +103,46 @@ export function AssistantWidget({
     )
   }, [savedCount, visitsCount])
 
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onToggle()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, onToggle])
+
+  useEffect(() => {
+    if (!conversationId) return
+    let ws: WebSocket | null = null
+    connectConversationWs(conversationId, {
+      onMessage: (incoming) => {
+        if (incoming.sender_type === 'AGENT' || incoming.sender_type === 'SYSTEM') {
+          if (incoming.sender_type === 'SYSTEM' && incoming.content.includes('Agente asignado')) {
+            setHandoffBanner(incoming.content)
+          }
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === incoming.id)) return prev
+            return [
+              ...prev,
+              {
+                id: incoming.id,
+                sender: 'bot',
+                text: incoming.content,
+                timestamp: incoming.created_at,
+              },
+            ]
+          })
+        }
+      },
+    }).then((socket) => {
+      ws = socket
+    })
+    return () => {
+      ws?.close()
+    }
+  }, [conversationId])
+
   const handleSendMessage = async (rawQuery: string) => {
     const query = rawQuery.trim()
     if (!query || isThinking) return
@@ -116,7 +159,11 @@ export function AssistantWidget({
     setIsThinking(true)
 
     try {
-      const response = await askConciergeAI(query, [...messages, userMsg], properties)
+      const response = await askConciergeAI(query, [...messages, userMsg], properties, conversationId)
+      if (response.conversationId) setConversationId(response.conversationId)
+      if (response.conversationStatus === 'WAITING_AGENT') {
+        setHandoffBanner('Derivación solicitada: un asesor humano tomará tu conversación en breve.')
+      }
 
       const botMsg: ChatMessage = {
         id: `bot-${Date.now()}`,
@@ -227,7 +274,24 @@ export function AssistantWidget({
             </button>
           </header>
 
-          <div className="hai__messages">
+          <div className="hai__messages" aria-live="polite">
+            {handoffBanner && (
+              <div
+                role="status"
+                aria-live="assertive"
+                style={{
+                  background: '#fef3c7',
+                  color: '#92400e',
+                  padding: '0.5rem 0.75rem',
+                  borderRadius: '8px',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  marginBottom: '0.5rem',
+                }}
+              >
+                {handoffBanner}
+              </div>
+            )}
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -315,6 +379,7 @@ export function AssistantWidget({
                                 type="button"
                                 className="hai__rec-btn-detail"
                                 onClick={() => {
+                                  trackRecommendationClick(rec.recommendationId)
                                   if (onOpenProperty) {
                                     onOpenProperty(rec.property.id)
                                   } else {

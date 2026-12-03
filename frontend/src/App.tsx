@@ -12,7 +12,10 @@ import type { NavTarget, Section } from './components/Header'
 import { Footer } from './components/Footer'
 import { AppointmentModal } from './components/crm/AppointmentModal'
 
+import { LoginForm } from './components/auth/LoginForm'
 import { RegisterForm } from './components/auth/RegisterForm'
+import { PasswordResetView } from './components/auth/PasswordResetView'
+import { UserSettingsView } from './components/auth/UserSettingsView'
 import { LoginPrompt } from './components/auth/LoginPrompt'
 import { LoginModal } from './components/auth/LoginModal'
 import { AdminPanel } from './components/admin/AdminPanel'
@@ -20,6 +23,8 @@ import { AgentePanel } from './components/admin/AgentePanel'
 import { ProtectedRoute } from './services/ProtectedRoute'
 import { useAuth } from './context/AuthContext'
 import { addFavorite, getFavorites, removeFavorite } from './services/favorites'
+import { listAppointments } from './services/appointments'
+import { isTestEnv } from './utils/env'
 import type { Property } from './services/types'
 
 const PropertyList = lazy(() => import('./components/properties/PropertyList').then(m => ({ default: m.PropertyList })))
@@ -106,7 +111,6 @@ import { AssistantWidget } from './components/AssistantWidget'
 function AppContent() {
   const [section, setSection] = useState<Section>('inicio')
   const [isAssistantOpen, setIsAssistantOpen] = useState(false)
-  const [assistantOpen, setAssistantOpen] = useState(false)
   const [isLoginOpen, setIsLoginOpen] = useState(false)
   const [visits, setVisits] = useState<string[]>(() => readList('hb_visits'))
   const [favoriteAnnouncement, setFavoriteAnnouncement] = useState('')
@@ -211,6 +215,16 @@ function AppContent() {
   }, [visits])
 
   useEffect(() => {
+    if (!user || isTestEnv()) return
+    listAppointments({ page: 1, limit: 100 })
+      .then((res) => {
+        const ids = Array.from(new Set(res.results.map((a) => a.property.id)))
+        setVisits((prev) => Array.from(new Set([...prev, ...ids])))
+      })
+      .catch(() => {})
+  }, [user])
+
+  useEffect(() => {
     if (!user || !pendingFavorite) return
     const id = pendingFavorite
     setPendingFavorite(null)
@@ -249,7 +263,7 @@ function AppContent() {
   const navigate = useCallback(
     (target: NavTarget) => {
       if (target === 'concierge') {
-        setAssistantOpen(true)
+        setIsAssistantOpen(true)
         return
       }
       if ((target === 'guardados' || target === 'visitas') && !user) {
@@ -294,7 +308,7 @@ function AppContent() {
       {!isAdminOrAgentRoute && (
         <Header
           current={section}
-          conciergeOpen={assistantOpen}
+          conciergeOpen={isAssistantOpen}
           savedCount={favoriteIds.size}
           visitsCount={visits.length}
           onNavigate={navigate}
@@ -308,7 +322,10 @@ function AppContent() {
 
       <Routes>
         <Route path="/" element={home} />
+        <Route path="/login" element={<main className="hmain" style={{ maxWidth: '420px', margin: '2rem auto', padding: '1rem' }}><LoginForm /></main>} />
         <Route path="/registro" element={<RegisterForm />} />
+        <Route path="/recuperar-contrasena" element={<PasswordResetView />} />
+        <Route path="/ajustes" element={<UserSettingsView />} />
 
         {/* Rutas Protegidas por Rol */}
         <Route element={<ProtectedRoute allowedRoles={['ADMINISTRADOR']} />}>

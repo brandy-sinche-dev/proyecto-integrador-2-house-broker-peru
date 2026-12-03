@@ -3,6 +3,7 @@
 from django.urls import path
 
 from .views import (
+    ClientDirectoryView,
     ClientHistoryView,
     ClientNoteDetailView,
     ClientNoteListCreateView,
@@ -10,6 +11,11 @@ from .views import (
 )
 
 urlpatterns = [
+    path(
+        "clients",
+        ClientDirectoryView.as_view(),
+        name="client-directory",
+    ),
     path(
         "clients/<str:id>/profile",
         ClientProfileView.as_view(),

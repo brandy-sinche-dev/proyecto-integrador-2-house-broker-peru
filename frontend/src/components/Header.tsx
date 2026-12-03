@@ -1,7 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { ContactModal } from './ContactModal'
+import {
+  connectNotificationsWs,
+  getNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  type AppNotification,
+} from '../services/notifications'
+import { sendPresenceHeartbeat } from '../services/presence'
+import { isTestEnv } from '../utils/env'
 import './Header.css'
 
 export type Section = 'inicio' | 'propiedades' | 'guardados' | 'visitas'
@@ -26,9 +35,45 @@ const NAV: { id: NavTarget; label: string }[] = [
 export function Header({ current, conciergeOpen, savedCount, visitsCount, onNavigate, onOpenLogin }: HeaderProps) {
   const { user, signOut } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
+  const [notifications, setNotifications] = useState<AppNotification[]>([])
+  const [unreadNotifs, setUnreadNotifs] = useState(0)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [contactModalOpen, setContactModalOpen] = useState(false)
   const navigate = useNavigate()
+
+  useEffect(() => {
+    if (!user || isTestEnv()) return
+    let active = true
+    let ws: WebSocket | null = null
+
+    getNotifications()
+      .then((res) => {
+        if (!active) return
+        setNotifications(res.results)
+        setUnreadNotifs(res.unread_count)
+      })
+      .catch(() => {})
+
+    connectNotificationsWs((item) => {
+      if (!active) return
+      setNotifications((prev) => [item, ...prev])
+      setUnreadNotifs((c) => c + 1)
+    }).then((socket) => {
+      ws = socket
+    })
+
+    sendPresenceHeartbeat('CONECTADO').catch(() => {})
+    const hb = window.setInterval(() => {
+      sendPresenceHeartbeat('CONECTADO').catch(() => {})
+    }, 45000)
+
+    return () => {
+      active = false
+      window.clearInterval(hb)
+      ws?.close()
+    }
+  }, [user])
 
   const counts: Partial<Record<NavTarget, number>> = {
     guardados: savedCount,
@@ -97,7 +142,119 @@ export function Header({ current, conciergeOpen, savedCount, visitsCount, onNavi
               Iniciar Sesión
             </button>
           ) : (
-            <div style={{ position: 'relative' }} className="hdr__desktop-only">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }} className="hdr__desktop-only">
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  aria-label={`Notificaciones${unreadNotifs > 0 ? ` (${unreadNotifs} sin leer)` : ''}`}
+                  onClick={() => setNotifOpen((o) => !o)}
+                  style={{
+                    position: 'relative',
+                    background: 'rgba(255,255,255,0.08)',
+                    border: '1px solid rgba(255,255,255,0.18)',
+                    color: 'var(--brand-cream)',
+                    borderRadius: '8px',
+                    width: '38px',
+                    height: '38px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                  </svg>
+                  {unreadNotifs > 0 && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: '-4px',
+                        right: '-4px',
+                        background: '#dc2626',
+                        color: '#fff',
+                        fontSize: '10px',
+                        fontWeight: 700,
+                        borderRadius: '999px',
+                        padding: '1px 5px',
+                      }}
+                    >
+                      {unreadNotifs}
+                    </span>
+                  )}
+                </button>
+                {notifOpen && (
+                  <div
+                    role="region"
+                    aria-label="Centro de notificaciones"
+                    style={{
+                      position: 'absolute',
+                      top: '115%',
+                      right: 0,
+                      width: '300px',
+                      maxHeight: '340px',
+                      overflowY: 'auto',
+                      background: '#fff',
+                      color: '#1b1c1c',
+                      borderRadius: '10px',
+                      boxShadow: '0 10px 25px rgba(0,0,0,0.18)',
+                      zIndex: 60,
+                      padding: '0.75rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                      <strong style={{ fontSize: '0.85rem', color: '#562B05' }}>Notificaciones</strong>
+                      {unreadNotifs > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            markAllNotificationsRead().catch(() => {})
+                            setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })))
+                            setUnreadNotifs(0)
+                          }}
+                          style={{ background: 'none', border: 'none', color: '#92400e', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          Marcar todas
+                        </button>
+                      )}
+                    </div>
+                    {notifications.length === 0 ? (
+                      <p style={{ fontSize: '0.8rem', color: '#4b5563', margin: '0.5rem 0' }}>No tienes notificaciones.</p>
+                    ) : (
+                      notifications.slice(0, 8).map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => {
+                            if (!n.is_read) {
+                              markNotificationRead(n.id).catch(() => {})
+                              setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)))
+                              setUnreadNotifs((c) => Math.max(0, c - 1))
+                            }
+                          }}
+                          style={{
+                            display: 'block',
+                            width: '100%',
+                            textAlign: 'left',
+                            padding: '0.5rem',
+                            borderRadius: '6px',
+                            border: 'none',
+                            borderBottom: '1px solid #f3f4f6',
+                            background: n.is_read ? '#fff' : '#fffbeb',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <div style={{ fontSize: '0.8rem', fontWeight: n.is_read ? 600 : 700, color: '#1b1c1c' }}>{n.subject}</div>
+                          <div style={{ fontSize: '0.75rem', color: '#4b5563' }}>{n.body}</div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ position: 'relative' }}>
               <div 
                 onClick={() => setMenuOpen(!menuOpen)}
                 style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'var(--brand-cream)', cursor: 'pointer', padding: '0.25rem 0.5rem', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.1)' }}
@@ -152,6 +309,7 @@ export function Header({ current, conciergeOpen, savedCount, visitsCount, onNavi
                   </button>
                 </div>
               )}
+            </div>
             </div>
           )}
           

@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'channels',
     'rest_framework',
     'corsheaders',
     'rest_framework_simplejwt',
@@ -46,6 +47,10 @@ INSTALLED_APPS = [
     'apps.appointments',
     'apps.users',
     'apps.clients',
+    'apps.conversations',
+    'apps.assistant',
+    'apps.notifications',
+    'apps.audit',
 ]
 
 MIDDLEWARE = [
@@ -77,6 +82,22 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'config.wsgi.application'
+ASGI_APPLICATION = 'config.asgi.application'
+
+REDIS_URL = os.environ.get('REDIS_URL', '')
+if REDIS_URL:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels_redis.core.RedisChannelLayer',
+            'CONFIG': {'hosts': [REDIS_URL]},
+        },
+    }
+else:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels.layers.InMemoryChannelLayer',
+        },
+    }
 
 
 # Database
@@ -183,11 +204,32 @@ STATIC_URL = 'static/'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+_EMAIL_BACKEND = os.environ.get(
+    'EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend'
+)
+_EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
+if _EMAIL_HOST:
+    MAILERS = {
+        'default': {
+            'BACKEND': _EMAIL_BACKEND,
+            'HOST': _EMAIL_HOST,
+            'PORT': int(os.environ.get('EMAIL_PORT', '587')),
+            'USE_TLS': os.environ.get('EMAIL_USE_TLS', '0') == '1',
+            'USER': os.environ.get('EMAIL_HOST_USER', ''),
+            'PASSWORD': os.environ.get('EMAIL_HOST_PASSWORD', ''),
+        },
+    }
+else:
+    MAILERS = {
+        'default': {
+            'BACKEND': _EMAIL_BACKEND,
+        },
+    }
 
 # Remitente de los correos transaccionales de citas (RF-SEC-05).
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'no-reply@housebroker.pe')
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173')
+
+# Inteligencia Artificial (Patrón Adapter - Gemini)
+GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '')
+GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.1-flash-lite')

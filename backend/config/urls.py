@@ -29,5 +29,10 @@ urlpatterns = [
     path('api/v1/', include('apps.properties.urls')),
     path('api/v1/', include('apps.appointments.urls')),
     path('api/v1/', include('apps.clients.urls')),
+    path('api/v1/', include('apps.conversations.urls')),
+    path('api/v1/', include('apps.assistant.urls')),
+    path('api/v1/', include('apps.notifications.urls')),
+    path('api/v1/', include('apps.audit.urls')),
+    path('api/v1/', include('apps.users.admin_urls')),
     path('api/v1/auth/', include('apps.users.urls')),
 ]

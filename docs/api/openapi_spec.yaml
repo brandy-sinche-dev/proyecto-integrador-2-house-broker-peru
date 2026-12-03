@@ -100,6 +100,23 @@ tags:
       estado como una línea de tiempo; las notas registran el seguimiento
       comercial del agente y solo su autor o un Administrador pueden
       eliminarlas.
+  - name: IA y Recomendaciones
+    description: |
+      Asistente virtual 24/7 (`AIService` / `GeminiAdapter`), perfilado de
+      preferencias, motor híbrido de recomendación (70% reglas + 30% LLM) y
+      derivación contextual hacia agentes humanos.
+  - name: Conversaciones y Presencia
+    description: |
+      Hilo continuo cliente-bot-agente, cola de derivación (`WAITING_AGENT`),
+      presencia en vivo (`CONECTADO`, `AUSENTE`, `DESCONECTADO`) y supervisión.
+  - name: Notificaciones
+    description: |
+      Bandeja de alertas omnicanal persistentes (`IN_APP`, `EMAIL`, `PUSH`) y
+      confirmación de lectura.
+  - name: Administración y Auditoría
+    description: |
+      Dashboard ejecutivo con KPIs reales, gestión global de usuarios/agentes,
+      reportes CSV, telemetría del bot IA y log inmutable `AuditLog`.
 
 security:
   - bearerAuth: []
@@ -3498,6 +3515,454 @@ paths:
                 code: resource_not_found
         '500':
           $ref: '#/components/responses/InternalServerError'
+
+  /api/health/:
+    get:
+      tags:
+        - Administración y Auditoría
+      security: []
+      operationId: healthCheck
+      summary: Healthcheck del servicio backend
+      responses:
+        '200':
+          description: API operativa
+
+  /api/v1/auth/logout:
+    post:
+      tags:
+        - Autenticación
+      security: []
+      operationId: logoutUser
+      summary: Cerrar sesión y revocar refresh cookie
+      responses:
+        '200':
+          description: Sesión cerrada
+
+  /api/v1/auth/me:
+    get:
+      tags:
+        - Autenticación
+      operationId: getCurrentUser
+      summary: Consultar perfil de la cuenta autenticada
+      responses:
+        '200':
+          description: Datos del usuario actual
+    patch:
+      tags:
+        - Autenticación
+      operationId: updateCurrentUser
+      summary: Actualizar nombre y teléfono de la cuenta autenticada
+      responses:
+        '200':
+          description: Perfil actualizado
+
+  /api/v1/auth/ws-ticket:
+    post:
+      tags:
+        - Autenticación
+      operationId: issueWsTicket
+      summary: Emitir ticket efímero de un solo uso para autenticación WebSocket
+      responses:
+        '200':
+          description: Ticket emitido por 60 segundos
+
+  /api/v1/clients:
+    get:
+      tags:
+        - Clientes
+      operationId: listClients
+      summary: Directorio CRM de clientes y etapa Kanban de leads
+      responses:
+        '200':
+          description: Lista de clientes visibles según rol
+
+  /api/v1/ai/assistant/chat:
+    post:
+      tags:
+        - IA y Recomendaciones
+      security: []
+      operationId: chatWithAssistant
+      summary: Enviar consulta al Concierge IA 24/7 con extracción de preferencias y recomendaciones híbridas
+      responses:
+        '200':
+          description: Respuesta del asistente y top 3 recomendaciones
+
+  /api/v1/ai/preferences:
+    get:
+      tags:
+        - IA y Recomendaciones
+      operationId: getAIPreferences
+      summary: Obtener preferencias de búsqueda del cliente
+      responses:
+        '200':
+          description: Preferencias guardadas
+    put:
+      tags:
+        - IA y Recomendaciones
+      operationId: replaceAIPreferences
+      summary: Reemplazar preferencias de búsqueda del cliente
+      responses:
+        '200':
+          description: Preferencias actualizadas
+    patch:
+      tags:
+        - IA y Recomendaciones
+      operationId: patchAIPreferences
+      summary: Actualizar parcialmente preferencias de búsqueda
+      responses:
+        '200':
+          description: Preferencias actualizadas
+
+  /api/v1/ai/recommendations:
+    get:
+      tags:
+        - IA y Recomendaciones
+      security: []
+      operationId: getAIRecommendations
+      summary: Obtener top 2-3 propiedades recomendadas por el motor híbrido
+      responses:
+        '200':
+          description: Lista ordenada por puntaje final 70/30
+    post:
+      tags:
+        - IA y Recomendaciones
+      security: []
+      operationId: computeAIRecommendations
+      summary: Calcular recomendaciones personalizadas desde filtros explícitos
+      responses:
+        '200':
+          description: Recomendaciones calculadas
+
+  /api/v1/ai/handoff:
+    post:
+      tags:
+        - IA y Recomendaciones
+      security: []
+      operationId: requestAIHandoff
+      summary: Derivar conversación activa desde el bot hacia un agente humano
+      responses:
+        '200':
+          description: Conversación en cola WAITING_AGENT con resumen IA
+
+  /api/v1/conversations:
+    get:
+      tags:
+        - Conversaciones y Presencia
+      operationId: listConversations
+      summary: Listar conversaciones según rol (Cliente, Agente, Administrador)
+      responses:
+        '200':
+          description: Conversaciones y cola de atención
+    post:
+      tags:
+        - Conversaciones y Presencia
+      operationId: createConversation
+      summary: Iniciar u obtener conversación activa del cliente
+      responses:
+        '201':
+          description: Conversación activa
+
+  /api/v1/conversations/{id}:
+    get:
+      tags:
+        - Conversaciones y Presencia
+      operationId: getConversationDetail
+      summary: Obtener detalle e historial completo de mensajes
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Detalle y mensajes de la conversación
+
+  /api/v1/conversations/{id}/messages:
+    get:
+      tags:
+        - Conversaciones y Presencia
+      operationId: listConversationMessages
+      summary: Listar mensajes de la conversación
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Mensajes del hilo
+    post:
+      tags:
+        - Conversaciones y Presencia
+      operationId: sendConversationMessage
+      summary: Enviar mensaje persistente y difundir por WebSocket
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '201':
+          description: Mensaje persistido
+
+  /api/v1/conversations/{id}/read:
+    post:
+      tags:
+        - Conversaciones y Presencia
+      operationId: markConversationRead
+      summary: Marcar mensajes como leídos
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Mensajes actualizados
+
+  /api/v1/conversations/{id}/handoff:
+    post:
+      tags:
+        - Conversaciones y Presencia
+      operationId: requestConversationHandoff
+      summary: Solicitar atención humana en conversación existente
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Solicitud en cola WAITING_AGENT
+
+  /api/v1/conversations/{id}/handoff/cancel:
+    post:
+      tags:
+        - Conversaciones y Presencia
+      operationId: cancelConversationHandoff
+      summary: Cancelar espera y retornar a modo BOT_ACTIVE
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Conversación devuelta al asistente virtual
+
+  /api/v1/agent/conversations/{id}/accept:
+    post:
+      tags:
+        - Conversaciones y Presencia
+      operationId: acceptAgentConversation
+      summary: Agente toma una conversación de la cola (HUMAN_ACTIVE)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Conversación asignada al agente
+
+  /api/v1/agent/conversations/{id}/close:
+    post:
+      tags:
+        - Conversaciones y Presencia
+      operationId: closeAgentConversation
+      summary: Cerrar conversación atendida (CLOSED)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Conversación cerrada
+
+  /api/v1/presence/heartbeat:
+    post:
+      tags:
+        - Conversaciones y Presencia
+      operationId: sendPresenceHeartbeat
+      summary: Actualizar estado de conexión en vivo (CONECTADO / AUSENTE / DESCONECTADO)
+      responses:
+        '200':
+          description: Presencia registrada
+
+  /api/v1/notifications:
+    get:
+      tags:
+        - Notificaciones
+      operationId: listNotifications
+      summary: Consultar bandeja de notificaciones y contador de no leídas
+      responses:
+        '200':
+          description: Lista de notificaciones del usuario
+
+  /api/v1/notifications/{id}/read:
+    patch:
+      tags:
+        - Notificaciones
+      operationId: markNotificationRead
+      summary: Marcar una notificación como leída
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Notificación marcada como leída
+
+  /api/v1/notifications/read-all:
+    post:
+      tags:
+        - Notificaciones
+      operationId: markAllNotificationsRead
+      summary: Marcar todas las notificaciones del usuario como leídas
+      responses:
+        '200':
+          description: Contador actualizado
+
+  /api/v1/admin/dashboard:
+    get:
+      tags:
+        - Administración y Auditoría
+      operationId: getAdminDashboard
+      summary: KPIs ejecutivos reales, citas próximas, rendimiento y top propiedades
+      responses:
+        '200':
+          description: Resumen ejecutivo del sistema
+
+  /api/v1/admin/users:
+    get:
+      tags:
+        - Administración y Auditoría
+      operationId: listAdminUsers
+      summary: Listar cuentas de clientes, agentes o administradores con presencia
+      responses:
+        '200':
+          description: Usuarios filtrados
+    post:
+      tags:
+        - Administración y Auditoría
+      operationId: createAdminUser
+      summary: Crear cuenta de agente, cliente o administrador
+      responses:
+        '201':
+          description: Cuenta creada
+
+  /api/v1/admin/users/{id}/status:
+    patch:
+      tags:
+        - Administración y Auditoría
+      operationId: updateAdminUserStatus
+      summary: Activar o suspender una cuenta de usuario
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Estado actualizado y registrado en AuditLog
+
+  /api/v1/admin/agents/presence:
+    get:
+      tags:
+        - Administración y Auditoría
+      operationId: getAdminAgentsPresence
+      summary: Consultar presencia en vivo de agentes y administradores
+      responses:
+        '200':
+          description: Estados de conexión
+
+  /api/v1/admin/conversations:
+    get:
+      tags:
+        - Administración y Auditoría
+      operationId: listAdminConversations
+      summary: Supervisar conversaciones, cola no atendida y mensajes marcados
+      responses:
+        '200':
+          description: Lista de conversaciones para auditoría
+
+  /api/v1/admin/conversations/messages/{message_id}/flag:
+    patch:
+      tags:
+        - Administración y Auditoría
+      operationId: flagAdminMessage
+      summary: Marcar o desmarcar un mensaje en auditoría de calidad
+      parameters:
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Mensaje actualizado y auditado
+
+  /api/v1/admin/ai-monitoring:
+    get:
+      tags:
+        - Administración y Auditoría
+      operationId: getAdminAIMonitoring
+      summary: Supervisar métricas de rendimiento, tokens, fallback y escalado del Asistente IA
+      responses:
+        '200':
+          description: Telemetría y sesiones recientes del bot IA
+
+  /api/v1/admin/reports:
+    get:
+      tags:
+        - Administración y Auditoría
+      operationId: getAdminReports
+      summary: Reportes agregados de propiedades y citas
+      responses:
+        '200':
+          description: Reportes JSON
+
+  /api/v1/admin/reports/export:
+    get:
+      tags:
+        - Administración y Auditoría
+      operationId: exportAdminReportsCsv
+      summary: Exportar reporte operativo en formato CSV
+      responses:
+        '200':
+          description: Archivo CSV descargable
+
+  /api/v1/admin/audit:
+    get:
+      tags:
+        - Administración y Auditoría
+      operationId: listAdminAuditLogs
+      summary: Consultar registro de auditoría AuditLog
+      responses:
+        '200':
+          description: Entradas de auditoría
 
 components:
   securitySchemes:

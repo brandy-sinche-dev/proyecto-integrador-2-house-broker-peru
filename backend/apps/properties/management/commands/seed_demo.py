@@ -7,11 +7,13 @@ la aplicación se vea igual con datos reales o simulados.
     uv run python manage.py seed_demo
 """
 
-from datetime import time
+from datetime import time, timedelta
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.utils import timezone
 
 from apps.properties.models import (
     District,
@@ -255,6 +257,8 @@ class Command(BaseCommand):
             self._ensure_schedules(prop)
             self._ensure_images(prop, index)
 
+        self._ensure_crm_and_ai_demo(clients[0], agent, admin)
+
         self.stdout.write(
             self.style.SUCCESS(
                 f"Seed listo: {created} propiedades nuevas "
@@ -332,4 +336,105 @@ class Command(BaseCommand):
                     "is_cover": order == 0 and not has_cover,
                     "alt_text": f"{prop.title} — imagen {order + 1}",
                 },
+            )
+
+    def _ensure_crm_and_ai_demo(self, client, agent, admin):
+        from apps.appointments.models import Appointment, AppointmentSource, AppointmentStatus
+        from apps.assistant.models import AIProvider, AIRecommendation, AISession
+        from apps.clients.models import ClientNote, ClientProfile
+        from apps.conversations.models import Conversation, ConversationStatus, Message, SenderType
+        from apps.notifications.models import Notification, NotificationType
+
+        ClientProfile.objects.get_or_create(
+            user=client,
+            defaults={
+                "preferred_district": "Miraflores",
+                "budget_min": 120000,
+                "budget_max": 280000,
+                "budget_currency": "PEN",
+                "interest_level": 4,
+                "preferences": {
+                    "operacion": "VENTA",
+                    "tipo_propiedad": "DEPARTAMENTO",
+                    "distrito": "Miraflores",
+                    "lead_stage": "VISITA_AGENDADA",
+                },
+            },
+        )
+
+        first_prop = Property.objects.filter(is_active=True).order_by("code").first()
+        if first_prop and not Appointment.objects.filter(client=client).exists():
+            now_lima = timezone.now().astimezone(ZoneInfo("America/Lima"))
+            next_day = (now_lima + timedelta(days=2)).replace(hour=10, minute=0, second=0, microsecond=0)
+            while next_day.weekday() == 6:
+                next_day += timedelta(days=1)
+            Appointment.objects.create(
+                property=first_prop,
+                client=client,
+                agent=agent,
+                scheduled_at=next_day,
+                duration_minutes=45,
+                status=AppointmentStatus.CONFIRMED,
+                source=AppointmentSource.AI_CHAT,
+            )
+
+        if not ClientNote.objects.filter(client=client).exists():
+            ClientNote.objects.create(
+                client=client,
+                author=agent,
+                body="Cliente interesado en departamentos de 3 dormitorios en Miraflores; solicitó visita guiada.",
+                interest_level=4,
+            )
+
+        if first_prop and not Conversation.objects.filter(client=client).exists():
+            conv = Conversation.objects.create(
+                client=client,
+                agent=agent,
+                property=first_prop,
+                status=ConversationStatus.BOT_ACTIVE,
+            )
+            Message.objects.create(
+                conversation=conv,
+                sender=client,
+                sender_type=SenderType.CLIENT,
+                content="Hola, busco un departamento en Miraflores con 3 dormitorios.",
+                delivered_at=timezone.now(),
+            )
+            Message.objects.create(
+                conversation=conv,
+                sender=None,
+                sender_type=SenderType.BOT,
+                content=f"Encontré {first_prop.title} en Miraflores con alta coincidencia para tus preferencias.",
+                delivered_at=timezone.now(),
+            )
+            session = AISession.objects.create(
+                conversation=conv,
+                client=client,
+                provider=AIProvider.FALLBACK,
+                preferences={"distrito": "Miraflores", "operacion": "VENTA"},
+                turns_count=1,
+            )
+            AIRecommendation.objects.create(
+                ai_session=session,
+                property=first_prop,
+                position=1,
+                rules_score=92.0,
+                final_score=92.0,
+                reasons=["Ubicado en Miraflores", "Dentro de tu presupuesto"],
+                explanation="Ubicado en Miraflores · Dentro de tu presupuesto",
+            )
+
+        if not Notification.objects.filter(user=client).exists():
+            Notification.objects.create(
+                user=client,
+                type=NotificationType.APPOINTMENT_CONFIRMED,
+                subject="Bienvenido a HouseBroker Perú",
+                body="Tu cuenta demo está lista para explorar propiedades, chatear con el Concierge IA y agendar visitas.",
+            )
+        if not Notification.objects.filter(user=admin).exists():
+            Notification.objects.create(
+                user=admin,
+                type=NotificationType.NEW_LEAD,
+                subject="Sistema listo para operación",
+                body="Panel administrativo, auditoría IA y reportes conectados a la base de datos.",
             )
