@@ -665,6 +665,28 @@ class AppointmentStatusPermissionTests(AppointmentStatusApiTestCase):
         self.appointment.refresh_from_db()
         self.assertEqual(self.appointment.status, AppointmentStatus.PENDING)
 
+    def test_third_party_client_cannot_change_the_status(self):
+        """IT-CIT-083 - Prueba de Integración - third party client cannot change the status
+
+        Tipo de Prueba: [Prueba de Integración] Endpoint HTTP.
+        Módulo y Entidad: Citas / AppointmentStatusPermissionTests.
+        Propósito del Escenario: Comprueba que un cliente ajeno a la cita recibe 403.
+        Código HTTP Esperado: 403 Forbidden
+        Requisito: RF-CRM-02
+        Resultado Esperado: La respuesta devuelve 403 Forbidden y la cita no cambia.
+        """
+        intruder = make_user("cliente-ajeno", role=ROLE_CLIENT)
+
+        problem = self.assertProblem(
+            self.patch_status(intruder, {"status": AppointmentStatus.CONFIRMED}),
+            "forbidden",
+            http_status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(problem["required_roles"], [ROLE_AGENT, ROLE_ADMIN])
+        self.appointment.refresh_from_db()
+        self.assertEqual(self.appointment.status, AppointmentStatus.PENDING)
+        self.assertFalse(AppointmentStatusChange.objects.exists())
+
     def test_agent_not_assigned_cannot_change_the_status(self):
         """IT-CIT-075 - Prueba de Integración - agent not assigned cannot change the status
 
