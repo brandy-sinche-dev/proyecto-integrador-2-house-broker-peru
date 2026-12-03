@@ -59,7 +59,7 @@
   text-align: left;
 }
 
-.appointment-list th {
+.appointment-list thead th {
   padding: 0.75rem 0.85rem;
   background: var(--brand-bronze-deep, #562b05);
   color: #fbf9f8;
@@ -68,12 +68,20 @@
   text-transform: uppercase;
 }
 
-.appointment-list td {
+.appointment-list td,
+.appointment-list tbody th {
   min-height: 3rem;
   padding: 0.75rem 0.85rem;
   border-top: 1px solid #ece9e5;
   font-size: 0.84rem;
+  text-align: left;
   vertical-align: middle;
+}
+
+.appointment-list__rowhead {
+  color: #562b05;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .appointment-list tbody tr:nth-child(even) {
