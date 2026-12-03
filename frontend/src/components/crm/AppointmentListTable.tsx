@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getErrorMessage } from '../../services/axios'
 import { listAppointments, updateAppointmentStatus } from '../../services/appointments'
 import {
@@ -77,6 +77,7 @@ export function AppointmentListTable() {
       limit: PAGE_SIZE,
       ...(statusFilter ? { status: statusFilter } : {}),
     }),
+    placeholderData: keepPreviousData,
   })
 
   const updateStatus = useMutation<
@@ -113,7 +114,6 @@ export function AppointmentListTable() {
       setCancelError('')
       setCancelAppointment(null)
       setReason('')
-      setPage(1)
       const updated = queryClient
         .getQueriesData<PaginatedAppointments>({ queryKey: APPOINTMENTS_QUERY_KEY })
         .flatMap(([, data]) => data?.results ?? [])
@@ -123,7 +123,11 @@ export function AppointmentListTable() {
         : ''
       setToast(`Cita${subject} actualizada: ${STATUS_LABELS[status]}.`)
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: APPOINTMENTS_QUERY_KEY }),
+    onSettled: (_data, error) => {
+      if (!error) {
+        queryClient.invalidateQueries({ queryKey: APPOINTMENTS_QUERY_KEY })
+      }
+    },
   })
 
   useEffect(() => {
@@ -178,7 +182,9 @@ export function AppointmentListTable() {
       </header>
 
       {errorMessage && <p className="appointment-list__error" role="alert">{errorMessage}</p>}
-      {appointmentsQuery.isPending && <p className="appointment-list__message" role="status">Cargando citas…</p>}
+      {appointmentsQuery.isPending && !appointmentsQuery.data && (
+        <p className="appointment-list__message" role="status">Cargando citas…</p>
+      )}
       {appointmentsQuery.isError && !errorMessage && (
         <p className="appointment-list__error" role="alert">
           {getErrorMessage(appointmentsQuery.error, 'No se pudieron cargar las citas.')}
