@@ -99,14 +99,14 @@ describe('AppointmentListTable', () => {
     renderTable()
 
     await screen.findByText('Cliente apt-1')
-    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+    await user.click(screen.getByRole('button', { name: /Cancelar la cita de Cliente apt-1/ }))
     const dialog = screen.getByRole('dialog', { name: '¿Cancelar esta cita?' })
     expect(within(dialog).getByRole('button', { name: 'Confirmar cancelación' })).toBeDisabled()
     await user.type(within(dialog).getByLabelText('Motivo de cancelación'), 'El cliente solicita cancelar')
     await user.click(within(dialog).getByRole('button', { name: 'Confirmar cancelación' }))
 
     expect(await screen.findByRole('status', { name: 'Notificación' })).toHaveTextContent(
-      'Cita actualizada: Cancelada.',
+      'Cita de Cliente apt-1 en Propiedad apt-1 actualizada: Cancelada.',
     )
     expect(mock.history.patch).toHaveLength(1)
     expect(JSON.parse(mock.history.patch[0].data)).toEqual({
@@ -130,7 +130,7 @@ describe('AppointmentListTable', () => {
     renderTable()
 
     await screen.findByText('Cliente apt-1')
-    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+    await user.click(screen.getByRole('button', { name: /Cancelar la cita de Cliente apt-1/ }))
     const dialog = screen.getByRole('dialog')
     await user.type(within(dialog).getByLabelText('Motivo de cancelación'), 'Motivo de prueba')
     await user.click(within(dialog).getByRole('button', { name: 'Confirmar cancelación' }))

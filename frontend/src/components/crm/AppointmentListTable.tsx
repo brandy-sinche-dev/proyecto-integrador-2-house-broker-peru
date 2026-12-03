@@ -43,6 +43,15 @@ const formatScheduledAt = (value: string) =>
     timeZone: 'America/Lima',
   }).format(new Date(value))
 
+const actionCopy = (status: Exclude<AppointmentStatus, 'PENDING'>) =>
+  status === 'CONFIRMED' ? 'Confirmar' : status === 'CANCELLED' ? 'Cancelar' : STATUS_LABELS[status]
+
+const actionAriaLabel = (
+  status: Exclude<AppointmentStatus, 'PENDING'>,
+  appointment: Appointment,
+) =>
+  `${actionCopy(status)} la cita de ${appointment.client.full_name} en ${appointment.property.title}`
+
 interface StatusChangeVariables extends AppointmentStatusInput {
   id: string
 }
@@ -99,13 +108,20 @@ export function AppointmentListTable() {
       if (variables.status === 'CANCELLED') setCancelError(message)
       else setErrorMessage(message)
     },
-    onSuccess: (_result, { status }) => {
+    onSuccess: (_result, { id, status }) => {
       setErrorMessage('')
       setCancelError('')
       setCancelAppointment(null)
       setReason('')
       setPage(1)
-      setToast(`Cita actualizada: ${STATUS_LABELS[status]}.`)
+      const updated = queryClient
+        .getQueriesData<PaginatedAppointments>({ queryKey: APPOINTMENTS_QUERY_KEY })
+        .flatMap(([, data]) => data?.results ?? [])
+        .find((appointment) => appointment.id === id)
+      const subject = updated
+        ? ` de ${updated.client.full_name} en ${updated.property.title}`
+        : ''
+      setToast(`Cita${subject} actualizada: ${STATUS_LABELS[status]}.`)
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: APPOINTMENTS_QUERY_KEY }),
   })
@@ -173,6 +189,9 @@ export function AppointmentListTable() {
         <>
           <div className="appointment-list__table-wrap">
             <table>
+              <caption className="sr-only">
+                Citas de visitas: fecha y hora, propiedad, cliente, agente, estado y acciones
+              </caption>
               <thead>
                 <tr>
                   <th scope="col">Fecha y hora</th>
@@ -186,7 +205,9 @@ export function AppointmentListTable() {
               <tbody>
                 {appointmentsQuery.data.results.map((appointment) => (
                   <tr key={appointment.id}>
-                    <td>{formatScheduledAt(appointment.scheduled_at)}</td>
+                    <th scope="row" className="appointment-list__rowhead">
+                      {formatScheduledAt(appointment.scheduled_at)}
+                    </th>
                     <td>
                       <strong>{appointment.property.title}</strong>
                       <span className="appointment-list__secondary">{appointment.property.address}</span>
@@ -205,14 +226,11 @@ export function AppointmentListTable() {
                             key={status}
                             type="button"
                             className={status === 'CANCELLED' ? 'appointment-list__action appointment-list__action--danger' : 'appointment-list__action'}
+                            aria-label={actionAriaLabel(status, appointment)}
                             disabled={updateStatus.isPending}
                             onClick={() => changeStatus(appointment, status)}
                           >
-                            {status === 'CONFIRMED'
-                              ? 'Confirmar'
-                              : status === 'CANCELLED'
-                                ? 'Cancelar'
-                                : STATUS_LABELS[status]}
+                            {actionCopy(status)}
                           </button>
                         ))}
                       </div>
@@ -287,7 +305,13 @@ export function AppointmentListTable() {
       )}
 
       {toast && (
-        <div className="appointment-list__toast" role="status" aria-live="polite" aria-label="Notificación">
+        <div
+          className="appointment-list__toast"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          aria-label="Notificación"
+        >
           {toast}
           <button type="button" aria-label="Cerrar notificación" onClick={() => setToast('')}>×</button>
         </div>
